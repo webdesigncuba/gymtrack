@@ -59,5 +59,6 @@ Pasada de seguridad del cierre: RLS "todo lo propio" en las 4 tablas, sin
 
 ## Versión 2.1 — Pendiente
 - [x] Parche 2.1.1 (2026-10-27): carrera al salir y volver a entrar que borraba sesiones/comidas de la nube (guard de carga con ref sincronizado en `app/diario/page.tsx` + guardado "subir primero y borrar lo sobrante después" en `lib/almacenNube.ts`).
+- [x] Parche 2.1.2 (2026-12-14): un fallo al cargar de la nube ya no borra los datos de la cuenta (los backends lanzan el error, no se guarda nada y se ofrece "Reintentar"), y los fallos al guardar se avisan en pantalla.
 - [ ] PWA offline real: service worker propio (sin dependencias) con caché del shell + fallback sin conexión.
 

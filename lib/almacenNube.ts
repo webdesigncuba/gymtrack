@@ -9,6 +9,8 @@ import type { Alimento, Comida, Perfil, Sesion } from "@/lib/tipos";
 // Implementación de `Almacen` contra Supabase (una sesión por usuario y día).
 // Estrategia simple y predecible: guardar reemplaza todas las sesiones del
 // usuario (igual que la restauración del respaldo).
+// Los fallos se lanzan, nunca se disfrazan de "no hay datos": si `cargar`
+// devolviera [] al fallar, la app guardaría esa lista vacía y borraría todo.
 
 /**
  * Guardado seguro que reemplaza el contenido de una tabla: primero sube lo
@@ -26,8 +28,7 @@ async function guardarReemplazando(
   if (filas.length > 0) {
     const subido = await supabase.from(tabla).upsert(filas);
     if (subido.error) {
-      console.warn(`No se pudo guardar en la tabla ${tabla}:`, subido.error);
-      return;
+      throw new Error(`No se pudo guardar en la tabla ${tabla}: ${subido.error.message}`);
     }
   }
   // Lo que sobra: filas del usuario cuyo id no está en la lista nueva.
@@ -40,7 +41,9 @@ async function guardarReemplazando(
   }
   const borrado = await consulta.eq("user_id", userId);
   if (borrado.error) {
-    console.warn(`No se pudieron borrar filas sobrantes de ${tabla}:`, borrado.error);
+    throw new Error(
+      `No se pudieron borrar filas sobrantes de ${tabla}: ${borrado.error.message}`
+    );
   }
 }
 
@@ -98,8 +101,7 @@ export function almacenNube(
         .select("id, fecha, creada_en, ejercicios")
         .eq("user_id", userId);
       if (error) {
-        console.warn("No se pudieron cargar las sesiones de la nube:", error);
-        return [];
+        throw new Error(`No se pudieron cargar las sesiones de la nube: ${error.message}`);
       }
       const sesiones: Sesion[] = [];
       for (const fila of (data ?? []) as FilaSesion[]) {
@@ -162,8 +164,7 @@ export function backendNubePlantillas(
         .select("id, nombre, creada_en, ejercicios")
         .eq("user_id", userId);
       if (error) {
-        console.warn("No se pudieron cargar las plantillas de la nube:", error);
-        return [];
+        throw new Error(`No se pudieron cargar las plantillas de la nube: ${error.message}`);
       }
       const plantillas: Plantilla[] = [];
       for (const fila of (data ?? []) as FilaPlantilla[]) {
@@ -232,8 +233,7 @@ export function backendNubeComidas(
         .select("id, fecha, nombre, gramos, kcal, carbos, proteinas, grasas, creada_en")
         .eq("user_id", userId);
       if (error) {
-        console.warn("No se pudieron cargar las comidas de la nube:", error);
-        return [];
+        throw new Error(`No se pudieron cargar las comidas de la nube: ${error.message}`);
       }
       const comidas: Comida[] = [];
       for (const fila of (data ?? []) as FilaComida[]) {
@@ -299,8 +299,7 @@ export function backendNubeAlimentos(
         .select("id, nombre, kcal, carbos, proteinas, grasas, alias")
         .eq("user_id", userId);
       if (error) {
-        console.warn("No se pudieron cargar los alimentos de la nube:", error);
-        return [];
+        throw new Error(`No se pudieron cargar los alimentos de la nube: ${error.message}`);
       }
       const alimentos: Alimento[] = [];
       for (const fila of (data ?? []) as FilaAlimentoCustom[]) {
@@ -355,8 +354,7 @@ export function backendNubePerfil(
         .eq("user_id", userId)
         .maybeSingle();
       if (error) {
-        console.warn("No se pudo cargar el perfil de la nube:", error);
-        return null;
+        throw new Error(`No se pudo cargar el perfil de la nube: ${error.message}`);
       }
       if (!data) return null;
       const fila = data as FilaPerfil;
@@ -385,7 +383,7 @@ export function backendNubePerfil(
       };
       const guardado = await supabase.from("perfiles").upsert(fila);
       if (guardado.error) {
-        console.warn("No se pudo guardar el perfil en la nube:", guardado.error);
+        throw new Error(`No se pudo guardar el perfil en la nube: ${guardado.error.message}`);
       }
     },
   };

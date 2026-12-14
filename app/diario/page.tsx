@@ -40,6 +40,7 @@ import {
   type BackendPlantillas,
 } from "@/lib/plantillas";
 import { crearClienteSupabase, haySupabase } from "@/lib/supabaseCliente";
+import { BOTON_SECUNDARIO, ERROR, TARJETA } from "@/lib/estilos";
 import type { Comida, Perfil, Sesion } from "@/lib/tipos";
 // Pestañas del diario: cada una agrupa tarjetas existentes sin tocar su lógica.
 type Pestana = "registrar" | "sesiones" | "dieta" | "perfil" | "progreso" | "respaldo";
@@ -52,6 +53,32 @@ const PESTANAS: { id: Pestana; etiqueta: string }[] = [
   { id: "progreso", etiqueta: "Progreso" },
   { id: "respaldo", etiqueta: "Respaldo" },
 ];
+
+/** Sustituye a una pestaña cuyos datos no se pudieron cargar. */
+function AvisoCarga({
+  ocupado,
+  onReintentar,
+}: {
+  ocupado: boolean;
+  onReintentar: () => void;
+}) {
+  return (
+    <section className={TARJETA}>
+      <p className={ERROR} role="alert">
+        No se pudieron cargar tus datos de la nube. Siguen a salvo: no se
+        guardará nada aquí hasta poder leerlos.
+      </p>
+      <button
+        type="button"
+        className={`${BOTON_SECUNDARIO} mt-3`}
+        onClick={onReintentar}
+        disabled={ocupado}
+      >
+        {ocupado ? "Cargando…" : "Reintentar"}
+      </button>
+    </section>
+  );
+}
 
 export default function Pagina() {
   const [sesiones, setSesiones] = useState<Sesion[]>([]);
@@ -84,6 +111,21 @@ export default function Pagina() {
   const cargandoSesionesRef = useRef(false);
   const cargandoComidasRef = useRef(false);
   const cargandoPerfilRef = useRef(false);
+  // Si una carga falla, su ref se queda en true (bloquea el guardado, que
+  // borraría la nube) y su pestaña muestra un aviso con "Reintentar".
+  const [falloSesiones, setFalloSesiones] = useState(false);
+  const [falloComidas, setFalloComidas] = useState(false);
+  const [falloPerfil, setFalloPerfil] = useState(false);
+  // Contadores para repetir solo la carga que falló.
+  const [intentoSesiones, setIntentoSesiones] = useState(0);
+  const [intentoComidas, setIntentoComidas] = useState(0);
+  const [intentoPerfil, setIntentoPerfil] = useState(0);
+
+  function reintentarCarga(): void {
+    if (falloSesiones) setIntentoSesiones((n) => n + 1);
+    if (falloComidas) setIntentoComidas((n) => n + 1);
+    if (falloPerfil) setIntentoPerfil((n) => n + 1);
+  }
 
   function mostrarAvisoGuardado(mensaje: string): void {
     setAvisoGuardado(mensaje);
@@ -179,22 +221,24 @@ export default function Pagina() {
     almacen
       .cargar()
       .then((guardadas) => {
-        if (vivo) setSesiones(guardadas);
+        if (!vivo) return;
+        cargandoSesionesRef.current = false;
+        setFalloSesiones(false);
+        setSesiones(guardadas);
       })
       .catch((error) => {
         console.warn("No se pudieron cargar las sesiones:", error);
-        if (vivo) setSesiones([]);
+        if (!vivo) return;
+        setFalloSesiones(true);
+        setSesiones([]);
       })
       .finally(() => {
-        if (vivo) {
-          cargandoSesionesRef.current = false;
-          setCargando(false);
-        }
+        if (vivo) setCargando(false);
       });
     return () => {
       vivo = false;
     };
-  }, [almacen]);
+  }, [almacen, intentoSesiones]);
 
   // 2) Cada vez que cambian las sesiones, las guardamos en el almacén
   // activo. Con login, además dejamos copia en local (espejo).
@@ -224,27 +268,32 @@ export default function Pagina() {
     backendComidas
       .cargar()
       .then((guardadas) => {
-        if (vivo) setComidas(guardadas);
+        if (!vivo) return;
+        cargandoComidasRef.current = false;
+        setFalloComidas(false);
+        setComidas(guardadas);
       })
       .catch((error) => {
         console.warn("No se pudieron cargar las comidas:", error);
-        if (vivo) setComidas([]);
+        if (!vivo) return;
+        setFalloComidas(true);
+        setComidas([]);
       })
       .finally(() => {
-        if (vivo) {
-          cargandoComidasRef.current = false;
-          setCargandoComidas(false);
-        }
+        if (vivo) setCargandoComidas(false);
       });
     return () => {
       vivo = false;
     };
-  }, [backendComidas]);
+  }, [backendComidas, intentoComidas]);
 
   useEffect(() => {
     if (cargandoComidasRef.current) return;
     backendComidas.guardar(comidas).catch((error) => {
       console.warn("No se pudieron guardar las comidas:", error);
+      mostrarAvisoGuardado(
+        "⚠️ No se pudieron guardar las comidas. Comprueba tu conexión e inténtalo de nuevo."
+      );
     });
   }, [comidas, cargandoComidas, backendComidas]);
   // Perfil: se carga al cambiar de backend y se guarda en cada cambio.
@@ -255,28 +304,33 @@ export default function Pagina() {
     backendPerfil
       .cargar()
       .then((guardado) => {
-        if (vivo) setPerfil(guardado);
+        if (!vivo) return;
+        cargandoPerfilRef.current = false;
+        setFalloPerfil(false);
+        setPerfil(guardado);
       })
       .catch((error) => {
         console.warn("No se pudo cargar el perfil:", error);
-        if (vivo) setPerfil(null);
+        if (!vivo) return;
+        setFalloPerfil(true);
+        setPerfil(null);
       })
       .finally(() => {
-        if (vivo) {
-          cargandoPerfilRef.current = false;
-          setCargandoPerfil(false);
-        }
+        if (vivo) setCargandoPerfil(false);
       });
     return () => {
       vivo = false;
     };
-  }, [backendPerfil]);
+  }, [backendPerfil, intentoPerfil]);
 
   useEffect(() => {
     if (cargandoPerfilRef.current) return;
     if (perfil === null) return;
     backendPerfil.guardar(perfil).catch((error) => {
       console.warn("No se pudo guardar el perfil:", error);
+      mostrarAvisoGuardado(
+        "⚠️ No se pudo guardar el perfil. Comprueba tu conexión e inténtalo de nuevo."
+      );
     });
   }, [perfil, cargandoPerfil, backendPerfil]);
   // Pestaña visible (lo demás sigue montado pero oculto para no perder
@@ -446,110 +500,134 @@ export default function Pagina() {
       </nav>
 
       <div role="tabpanel" hidden={pestana !== "registrar"} aria-label="Registrar">
-        <div className="flex flex-col gap-5">
-          <CronometroDescanso senalInicio={senalDescanso} />
+        {falloSesiones ? (
+          <AvisoCarga ocupado={cargando} onReintentar={reintentarCarga} />
+        ) : (
+          <div className="flex flex-col gap-5">
+            <CronometroDescanso senalInicio={senalDescanso} />
 
-          <FormularioSesion
-            onGuardar={guardarSesion}
-            fechasOcupadas={sesiones.map((s) => s.fecha)}
-            sesionEnEdicion={sesionEnEdicion}
-            sesiones={sesiones}
-            senalPlantillas={senalPlantillas}
-            backendPlantillas={backendPlantillas}
-            onCancelar={cancelarEdicion}
-            onAñadirTanda={() => setSenalDescanso((n) => n + 1)}
-          />
-        </div>
+            <FormularioSesion
+              onGuardar={guardarSesion}
+              fechasOcupadas={sesiones.map((s) => s.fecha)}
+              sesionEnEdicion={sesionEnEdicion}
+              sesiones={sesiones}
+              senalPlantillas={senalPlantillas}
+              backendPlantillas={backendPlantillas}
+              onCancelar={cancelarEdicion}
+              onAñadirTanda={() => setSenalDescanso((n) => n + 1)}
+            />
+          </div>
+        )}
       </div>
 
       <div role="tabpanel" hidden={pestana !== "sesiones"} aria-label="Sesiones">
-        <ListaSesiones
-          sesiones={sesionesOrdenadas}
-          onEliminar={eliminarSesion}
-          onEditar={iniciarEdicion}
-          idEnEdicion={idEnEdicion}
-        />
+        {falloSesiones ? (
+          <AvisoCarga ocupado={cargando} onReintentar={reintentarCarga} />
+        ) : (
+          <ListaSesiones
+            sesiones={sesionesOrdenadas}
+            onEliminar={eliminarSesion}
+            onEditar={iniciarEdicion}
+            idEnEdicion={idEnEdicion}
+          />
+        )}
       </div>
 
       <div role="tabpanel" hidden={pestana !== "dieta"} aria-label="Dieta">
-        <div className="flex flex-col gap-5">
-          {(() => {
-            const totalesHoy = totalesDelDia(comidas, hoyISO());
-            return (
-              <BalanceCalorico
-                consumido={totalesHoy.kcal}
-                objetivo={caloriasNecesarias(perfil)?.objetivo ?? null}
-                carbos={totalesHoy.carbos}
-                proteinas={totalesHoy.proteinas}
-                grasas={totalesHoy.grasas}
-                onIrAPerfil={() => setPestana("perfil")}
-              />
-            );
-          })()}
+        {falloComidas ? (
+          <AvisoCarga ocupado={cargandoComidas} onReintentar={reintentarCarga} />
+        ) : (
+          <div className="flex flex-col gap-5">
+            {(() => {
+              const totalesHoy = totalesDelDia(comidas, hoyISO());
+              return (
+                <BalanceCalorico
+                  consumido={totalesHoy.kcal}
+                  objetivo={caloriasNecesarias(perfil)?.objetivo ?? null}
+                  carbos={totalesHoy.carbos}
+                  proteinas={totalesHoy.proteinas}
+                  grasas={totalesHoy.grasas}
+                  onIrAPerfil={() => setPestana("perfil")}
+                />
+              );
+            })()}
 
-          <FormularioDieta
-            onGuardar={guardarComida}
-            backendAlimentos={backendAlimentos}
-            senalAlimentos={senalAlimentos}
-          />
+            <FormularioDieta
+              onGuardar={guardarComida}
+              backendAlimentos={backendAlimentos}
+              senalAlimentos={senalAlimentos}
+            />
 
-          <ListaComidas comidas={comidas} onEliminar={eliminarComida} />
+            <ListaComidas comidas={comidas} onEliminar={eliminarComida} />
 
-          <ProgresoDieta comidas={comidas} />
-        </div>
+            <ProgresoDieta comidas={comidas} />
+          </div>
+        )}
       </div>
 
       <div role="tabpanel" hidden={pestana !== "perfil"} aria-label="Perfil">
-        <FormularioPerfil perfil={perfil} onGuardar={guardarDatosPerfil} />
+        {falloPerfil ? (
+          <AvisoCarga ocupado={cargandoPerfil} onReintentar={reintentarCarga} />
+        ) : (
+          <FormularioPerfil perfil={perfil} onGuardar={guardarDatosPerfil} />
+        )}
       </div>
 
       <div role="tabpanel" hidden={pestana !== "progreso"} aria-label="Progreso">
-        <div className="flex flex-col gap-5">
-          <section
-            className="rounded-2xl border border-borde bg-tarjeta p-6 text-center shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
-            aria-live="polite"
-          >
-            {cargando ? (
-              <p className="m-0 text-suave">Cargando…</p>
-            ) : (
-              <>
-                <span className="block font-display text-[clamp(3.5rem,16vw,5rem)] font-bold leading-none tracking-[0.01em] tabular-nums text-acento [text-shadow:0_0_26px_rgba(245,165,36,0.35)]">
-                  {racha}
-                </span>
-                <span className="mt-1 block text-[1.1rem] font-semibold">
-                  {racha === 1 ? "día seguido 🔥" : "días seguidos 🔥"}
-                </span>
-                <p className="mt-2.5 text-[0.95rem] text-suave">
-                  {!entrenoHoy && racha > 0
-                    ? "Tu racha sigue viva: ¡hoy aún puedes entrenar!"
-                    : entrenoHoy
-                      ? "¡Sesión de hoy registrada! Sigue así."
-                      : "Empieza hoy tu racha entrenando."}
-                </p>
-              </>
-            )}
-          </section>
+        {falloSesiones ? (
+          <AvisoCarga ocupado={cargando} onReintentar={reintentarCarga} />
+        ) : (
+          <div className="flex flex-col gap-5">
+            <section
+              className="rounded-2xl border border-borde bg-tarjeta p-6 text-center shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
+              aria-live="polite"
+            >
+              {cargando ? (
+                <p className="m-0 text-suave">Cargando…</p>
+              ) : (
+                <>
+                  <span className="block font-display text-[clamp(3.5rem,16vw,5rem)] font-bold leading-none tracking-[0.01em] tabular-nums text-acento [text-shadow:0_0_26px_rgba(245,165,36,0.35)]">
+                    {racha}
+                  </span>
+                  <span className="mt-1 block text-[1.1rem] font-semibold">
+                    {racha === 1 ? "día seguido 🔥" : "días seguidos 🔥"}
+                  </span>
+                  <p className="mt-2.5 text-[0.95rem] text-suave">
+                    {!entrenoHoy && racha > 0
+                      ? "Tu racha sigue viva: ¡hoy aún puedes entrenar!"
+                      : entrenoHoy
+                        ? "¡Sesión de hoy registrada! Sigue así."
+                        : "Empieza hoy tu racha entrenando."}
+                  </p>
+                </>
+              )}
+            </section>
 
-          <Estadisticas sesiones={sesiones} />
-        </div>
+            <Estadisticas sesiones={sesiones} />
+          </div>
+        )}
       </div>
 
       <div role="tabpanel" hidden={pestana !== "respaldo"} aria-label="Respaldo">
-        <Respaldo
-        sesiones={sesiones}
-        onImportar={importarSesiones}
-        onImportarPlantillas={() => setSenalPlantillas((n) => n + 1)}
-        backendPlantillas={backendPlantillas}
-        usuarioEmail={cuentaEmail}
-        comidas={comidas}
-        backendComidas={backendComidas}
-        onImportarComidas={importarComidas}
-        perfil={perfil}
-        backendPerfil={backendPerfil}
-        onImportarPerfil={importarPerfil}
-        backendAlimentos={backendAlimentos}
-        onImportarAlimentos={() => setSenalAlimentos((n) => n + 1)}
-      />
+        {falloSesiones || falloComidas || falloPerfil ? (
+          <AvisoCarga ocupado={cargando || cargandoComidas || cargandoPerfil} onReintentar={reintentarCarga} />
+        ) : (
+          <Respaldo
+            sesiones={sesiones}
+            onImportar={importarSesiones}
+            onImportarPlantillas={() => setSenalPlantillas((n) => n + 1)}
+            backendPlantillas={backendPlantillas}
+            usuarioEmail={cuentaEmail}
+            comidas={comidas}
+            backendComidas={backendComidas}
+            onImportarComidas={importarComidas}
+            perfil={perfil}
+            backendPerfil={backendPerfil}
+            onImportarPerfil={importarPerfil}
+            backendAlimentos={backendAlimentos}
+            onImportarAlimentos={() => setSenalAlimentos((n) => n + 1)}
+          />
+        )}
       </div>
 
       {avisoGuardado && (
