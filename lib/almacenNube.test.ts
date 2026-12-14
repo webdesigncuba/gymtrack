@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { backendNubeComidas, backendNubePerfil, backendNubePlantillas } from "./almacenNube";
+import {
+  almacenNube,
+  backendNubeAlimentos,
+  backendNubeComidas,
+  backendNubePerfil,
+  backendNubePlantillas,
+} from "./almacenNube";
 import { buscarAlimento, crearComida } from "./alimentos";
 
 // Tests de plantillas en la nube con un cliente Supabase mockeado.
@@ -105,11 +111,11 @@ describe("backendNubePlantillas", () => {
     ]);
   });
 
-  it("devuelve [] si la lectura falla", async () => {
+  it("lanza el error si la lectura falla (no devuelve [])", async () => {
     const { cliente } = mockSupabase({
       select: { data: null, error: { message: "caído" } },
     });
-    expect(await backendNubePlantillas(cliente, "u1").cargar()).toEqual([]);
+    await expect(backendNubePlantillas(cliente, "u1").cargar()).rejects.toThrow("caído");
   });
 
   it("guardar sube lo nuevo primero y luego borra lo que sobra", async () => {
@@ -139,9 +145,10 @@ describe("backendNubePlantillas", () => {
     const { cliente, llamadas } = mockSupabase({
       actualizado: { error: { message: "caído" } },
     });
-    await backendNubePlantillas(cliente, "u9").guardar([
+    const guardado = backendNubePlantillas(cliente, "u9").guardar([
       { id: "p1", nombre: "Pierna", creadaEn: 1, ejercicios: [] },
     ]);
+    await expect(guardado).rejects.toThrow("caído");
     expect(llamadas.map((l) => l.operacion)).toEqual(["upsert"]);
   });
 
@@ -181,11 +188,11 @@ describe("backendNubeComidas", () => {
     expect(await backendNubeComidas(cliente, "u1").cargar()).toEqual([valida]);
   });
 
-  it("devuelve [] si la lectura falla", async () => {
+  it("lanza el error si la lectura falla (no devuelve [])", async () => {
     const { cliente } = mockSupabase({
       select: { data: null, error: { message: "caído" } },
     });
-    expect(await backendNubeComidas(cliente, "u1").cargar()).toEqual([]);
+    await expect(backendNubeComidas(cliente, "u1").cargar()).rejects.toThrow("caído");
   });
 
   it("guardar sube lo nuevo primero y luego borra lo que sobra", async () => {
@@ -218,13 +225,15 @@ describe("backendNubeComidas", () => {
       actualizado: { error: { message: "caído" } },
     });
     const comida = crearComida("2026-10-03", buscarAlimento("pan")!, 50);
-    await backendNubeComidas(cliente, "u9").guardar([comida]);
+    await expect(
+      backendNubeComidas(cliente, "u9").guardar([comida])
+    ).rejects.toThrow("caído");
     expect(llamadas.map((l) => l.operacion)).toEqual(["upsert"]);
   });
 });
 
 describe("backendNubePerfil", () => {
-  it("carga el perfil y devuelve null si no hay o falla", async () => {
+  it("carga el perfil, devuelve null si no hay y lanza si falla", async () => {
     const { cliente } = mockSupabase({
       unico: {
         data: {
@@ -253,7 +262,7 @@ describe("backendNubePerfil", () => {
     const { cliente: roto } = mockSupabase({
       unico: { data: null, error: { message: "caído" } },
     });
-    expect(await backendNubePerfil(roto, "u1").cargar()).toBeNull();
+    await expect(backendNubePerfil(roto, "u1").cargar()).rejects.toThrow("caído");
   });
 
   it("acepta filas antiguas sin sexo ni actividad", async () => {
@@ -271,6 +280,21 @@ describe("backendNubePerfil", () => {
       actividad: null,
       objetivo: null,
     });
+  });
+
+  it("lanza el error si el guardado falla", async () => {
+    const { cliente } = mockSupabase({
+      actualizado: { error: { message: "caído" } },
+    });
+    const guardado = backendNubePerfil(cliente, "u1").guardar({
+      edadAnos: 30,
+      estaturaCm: 175,
+      pesoKg: 70,
+      sexo: null,
+      actividad: null,
+      objetivo: null,
+    });
+    await expect(guardado).rejects.toThrow("caído");
   });
 
   it("guardar hace upsert con user_id", async () => {
@@ -294,5 +318,40 @@ describe("backendNubePerfil", () => {
       actividad: "moderado",
       objetivo: "mantener",
     });
+  });
+});
+
+describe("almacenNube (sesiones)", () => {
+  const sesion = { id: "s1", fecha: "2026-10-03", creadaEn: 1, ejercicios: [] };
+
+  it("sin sesiones devuelve [] y si la lectura falla lanza el error", async () => {
+    const { cliente: vacio } = mockSupabase({});
+    expect(await almacenNube(vacio, "u1").cargar()).toEqual([]);
+    const { cliente: roto } = mockSupabase({
+      select: { data: null, error: { message: "caído" } },
+    });
+    await expect(almacenNube(roto, "u1").cargar()).rejects.toThrow("caído");
+  });
+
+  it("si falla el subido lanza el error y no borra nada", async () => {
+    const { cliente, llamadas } = mockSupabase({
+      actualizado: { error: { message: "caído" } },
+    });
+    await expect(almacenNube(cliente, "u1").guardar([sesion])).rejects.toThrow("caído");
+    expect(llamadas.map((l) => l.operacion)).toEqual(["upsert"]);
+  });
+
+  it("si falla el borrado de lo que sobra también lanza el error", async () => {
+    const { cliente } = mockSupabase({ borrado: { error: { message: "caído" } } });
+    await expect(almacenNube(cliente, "u1").guardar([sesion])).rejects.toThrow("caído");
+  });
+});
+
+describe("backendNubeAlimentos", () => {
+  it("lanza el error si la lectura falla (no devuelve [])", async () => {
+    const { cliente } = mockSupabase({
+      select: { data: null, error: { message: "caído" } },
+    });
+    await expect(backendNubeAlimentos(cliente, "u1").cargar()).rejects.toThrow("caído");
   });
 });

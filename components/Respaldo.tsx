@@ -14,6 +14,7 @@ import { backendLocalPerfil, type BackendPerfil } from "@/lib/perfil";
 import {
   backendLocalPlantillas,
   type BackendPlantillas,
+  type Plantilla,
 } from "@/lib/plantillas";
 import { construirRespaldo, leerRespaldo } from "@/lib/respaldo";
 import type { Alimento, Comida, Perfil, Sesion } from "@/lib/tipos";
@@ -69,26 +70,22 @@ export default function Respaldo({
   }
 
   async function descargar(): Promise<void> {
-    const plantillas = await backendPlantillas.cargar().catch((error) => {
-      console.warn("No se pudieron leer las plantillas:", error);
-      return [];
-    });
-    const comidasGuardadas = await backendComidas.cargar().catch((error) => {
-      console.warn("No se pudieron leer las comidas:", error);
-      return [];
-    });
-    // Si el diario ya trae las comidas en memoria, esas mandan.
-    const comidasTotales = comidas.length > 0 ? comidas : comidasGuardadas;
-    const perfilGuardado = await backendPerfil.cargar().catch((error) => {
-      console.warn("No se pudo leer el perfil:", error);
-      return null;
-    });
-    // Si el diario ya trae el perfil en memoria, ese manda.
-    const perfilTotal = perfil ?? perfilGuardado;
-    const alimentosGuardados = await backendAlimentos.cargar().catch((error) => {
-      console.warn("No se pudieron leer los alimentos personalizados:", error);
-      return [];
-    });
+    let plantillas: Plantilla[];
+    let comidasTotales: Comida[];
+    let perfilTotal: Perfil | null;
+    let alimentosGuardados: Alimento[];
+    try {
+      plantillas = await backendPlantillas.cargar();
+      // Si el diario ya trae las comidas o el perfil en memoria, esos mandan.
+      comidasTotales = comidas.length > 0 ? comidas : await backendComidas.cargar();
+      perfilTotal = perfil ?? (await backendPerfil.cargar());
+      alimentosGuardados = await backendAlimentos.cargar();
+    } catch (error) {
+      // Mejor sin archivo que con un respaldo incompleto que parece bueno.
+      console.warn("No se pudo leer todo para el respaldo:", error);
+      avisar("No se pudieron leer todos tus datos, así que no se ha descargado nada. Comprueba tu conexión e inténtalo de nuevo.", true);
+      return;
+    }
     if (sesiones.length === 0 && plantillas.length === 0 && comidasTotales.length === 0 && perfilTotal === null && alimentosGuardados.length === 0) {
       avisar("No hay sesiones, plantillas, comidas, perfil ni alimentos para respaldar.", true);
       return;
@@ -165,16 +162,20 @@ export default function Respaldo({
     }
     const extra = descartes.length > 0 ? ` (${descartes.join(", ")})` : "";
     if (!window.confirm(`¿Reemplazar lo actual por ${partes.join(", ")} del respaldo?${extra}`)) return;
+    // Lo que no se pudo guardar, para no anunciar un éxito falso.
+    const fallos: string[] = [];
     onImportar(leido.sesiones);
     if (leido.conPlantillas) {
       await backendPlantillas.guardar(leido.plantillas).catch((error) => {
         console.warn("No se pudieron restaurar las plantillas:", error);
+        fallos.push("plantillas");
       });
       onImportarPlantillas();
     }
     if (leido.conComidas) {
       await backendComidas.guardar(leido.comidas).catch((error) => {
         console.warn("No se pudieron restaurar las comidas:", error);
+        fallos.push("comidas");
       });
       onImportarComidas(leido.comidas);
     }
@@ -183,6 +184,7 @@ export default function Respaldo({
       if (perfilLeido) {
         await backendPerfil.guardar(perfilLeido).catch((error) => {
           console.warn("No se pudo restaurar el perfil:", error);
+          fallos.push("perfil");
         });
       }
       onImportarPerfil(perfilLeido);
@@ -190,8 +192,16 @@ export default function Respaldo({
     if (leido.conAlimentos) {
       await backendAlimentos.guardar(leido.alimentosCustom).catch((error) => {
         console.warn("No se pudieron restaurar los alimentos:", error);
+        fallos.push("alimentos");
       });
       onImportarAlimentos();
+    }
+    if (fallos.length > 0) {
+      avisar(
+        `Restauración incompleta: no se pudo guardar ${fallos.join(", ")}. Comprueba tu conexión y restaura el archivo otra vez.`,
+        true
+      );
+      return;
     }
     avisar(`Respaldo restaurado con ${partes.join(", ")}.${extra}`, false);
   }

@@ -59,6 +59,8 @@ export default function FormularioDieta({
   const toastTemporizador = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Alimentos guardados por el usuario + resultados de la búsqueda online.
   const [customs, setCustoms] = useState<Alimento[]>([]);
+  // true solo si `customs` es lo que hay guardado de verdad.
+  const customsCargados = useRef(false);
   const [online, setOnline] = useState<AlimentoOnline[]>([]);
   const [buscando, setBuscando] = useState(false);
   const [errorOnline, setErrorOnline] = useState("");
@@ -79,13 +81,18 @@ export default function FormularioDieta({
   // respaldo restaura unos nuevos.
   useEffect(() => {
     let vivo = true;
+    customsCargados.current = false;
     backendAlimentos
       .cargar()
       .then((guardados) => {
-        if (vivo) setCustoms(guardados);
+        // Si ya se guardó algo mientras cargaba, esta lista está anticuada.
+        if (!vivo || customsCargados.current) return;
+        customsCargados.current = true;
+        setCustoms(guardados);
       })
       .catch((error) => {
         console.warn("No se pudieron cargar los alimentos personalizados:", error);
+        if (vivo) mostrarToast("⚠️ No se pudieron cargar tus alimentos. Comprueba tu conexión.");
       });
     return () => {
       vivo = false;
@@ -108,18 +115,30 @@ export default function FormularioDieta({
   }
 
   // Guarda "mis alimentos" (reemplazando por nombre normalizado) en la
-  // fuente activa (nube + espejo local si hay login).
-  async function persistirCustom(nuevo: Alimento): Promise<Alimento[]> {
+  // fuente activa (nube + espejo local si hay login). Si la carga falló, los
+  // lee antes: guardar partiendo de una lista vacía borraría los de la nube.
+  async function persistirCustom(nuevo: Alimento): Promise<void> {
     const buscado = normalizarAlimento(nuevo.nombre);
-    const actualizados = [
+    const conNuevo = (lista: Alimento[]): Alimento[] => [
       nuevo,
-      ...customs.filter((a) => normalizarAlimento(a.nombre) !== buscado),
+      ...lista.filter((a) => normalizarAlimento(a.nombre) !== buscado),
     ];
-    await backendAlimentos.guardar(actualizados).catch((error) => {
+    try {
+      const actuales = customsCargados.current
+        ? customs
+        : await backendAlimentos.cargar();
+      const actualizados = conNuevo(actuales);
+      await backendAlimentos.guardar(actualizados);
+      customsCargados.current = true;
+      setCustoms(actualizados);
+    } catch (error) {
       console.warn("No se pudo guardar el alimento personalizado:", error);
-    });
-    setCustoms(actualizados);
-    return actualizados;
+      // Se puede usar ahora mismo aunque no haya quedado guardado.
+      setCustoms(conNuevo);
+      mostrarToast(
+        `⚠️ "${nuevo.nombre}" no se pudo guardar en tus alimentos: puede que no esté cuando vuelvas.`
+      );
+    }
   }
 
   async function buscarEnInternet(): Promise<void> {
