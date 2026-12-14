@@ -157,6 +157,8 @@ export default function FormularioSesion({
   // Plantillas creadas por el usuario + la seleccionada en el desplegable.
   const [plantillas, setPlantillas] = useState<Plantilla[]>([]);
   const [plantillaId, setPlantillaId] = useState("");
+  // true solo si `plantillas` es lo que hay guardado de verdad.
+  const plantillasCargadas = useRef(false);
   // Mini-formulario para crear una plantilla desde cero.
   const [nombreNueva, setNombreNueva] = useState("");
   const [filasNuevas, setFilasNuevas] = useState<FilaPlantilla[]>([filaPlantillaVacia()]);
@@ -179,13 +181,18 @@ export default function FormularioSesion({
   // respaldo restaura unas nuevas.
   useEffect(() => {
     let vivo = true;
+    plantillasCargadas.current = false;
     backendPlantillas
       .cargar()
       .then((guardadas) => {
-        if (vivo) setPlantillas(guardadas);
+        // Si ya se guardó algo mientras cargaba, esta lista está anticuada.
+        if (!vivo || plantillasCargadas.current) return;
+        plantillasCargadas.current = true;
+        setPlantillas(guardadas);
       })
       .catch((error) => {
         console.warn("No se pudieron cargar las plantillas:", error);
+        if (vivo) mostrarToast("⚠️ No se pudieron cargar tus plantillas. Comprueba tu conexión.");
       });
     return () => {
       vivo = false;
@@ -313,6 +320,31 @@ export default function FormularioSesion({
     setError("");
   }
 
+  // Aplica un cambio a las plantillas y lo guarda. Si la carga falló, las lee
+  // antes: guardar partiendo de una lista vacía borraría las de la nube.
+  // Devuelve false (y avisa) si no se pudo.
+  async function cambiarPlantillas(
+    cambiar: (actuales: Plantilla[]) => Plantilla[]
+  ): Promise<boolean> {
+    try {
+      const actuales = plantillasCargadas.current
+        ? plantillas
+        : await backendPlantillas.cargar();
+      const actualizadas = cambiar(actuales);
+      await backendPlantillas.guardar(actualizadas);
+      plantillasCargadas.current = true;
+      setPlantillas(actualizadas);
+      return true;
+    } catch (error) {
+      console.warn("No se pudieron guardar las plantillas:", error);
+      const mensaje =
+        "No se pudo guardar el cambio en tus plantillas. Comprueba tu conexión e inténtalo de nuevo.";
+      setError(mensaje);
+      mostrarToast(mensaje);
+      return false;
+    }
+  }
+
   async function guardarComoPlantilla(): Promise<void> {
     const conNombre = ejercicios.filter((e) => e.nombre.trim() !== "");
     if (conNombre.length === 0) {
@@ -338,11 +370,7 @@ export default function FormularioSesion({
         tandas: e.tandas.length,
       })),
     };
-    const actualizadas = [...plantillas, nueva];
-    await backendPlantillas.guardar(actualizadas).catch((error) => {
-      console.warn("No se pudo guardar la plantilla:", error);
-    });
-    setPlantillas(actualizadas);
+    if (!(await cambiarPlantillas((actuales) => [...actuales, nueva]))) return;
     setPlantillaId(nueva.id);
     setNombreNueva("");
     setFilasNuevas([filaPlantillaVacia()]);
@@ -353,11 +381,10 @@ export default function FormularioSesion({
     const plantilla = plantillas.find((p) => p.id === plantillaId);
     if (!plantilla) return;
     if (!window.confirm(`¿Eliminar la plantilla "${plantilla.nombre}"?`)) return;
-    const actualizadas = plantillas.filter((p) => p.id !== plantilla.id);
-    await backendPlantillas.guardar(actualizadas).catch((error) => {
-      console.warn("No se pudo eliminar la plantilla:", error);
-    });
-    setPlantillas(actualizadas);
+    const borrada = await cambiarPlantillas((actuales) =>
+      actuales.filter((p) => p.id !== plantilla.id)
+    );
+    if (!borrada) return;
     setPlantillaId("");
     setError("");
   }
@@ -414,11 +441,7 @@ export default function FormularioSesion({
         tandas: parseInt(f.tandas, 10),
       })),
     };
-    const actualizadas = [...plantillas, nueva];
-    await backendPlantillas.guardar(actualizadas).catch((error) => {
-      console.warn("No se pudo crear la plantilla:", error);
-    });
-    setPlantillas(actualizadas);
+    if (!(await cambiarPlantillas((actuales) => [...actuales, nueva]))) return;
     setPlantillaId(nueva.id);
     setNombreNueva("");
     setFilasNuevas([filaPlantillaVacia()]);
